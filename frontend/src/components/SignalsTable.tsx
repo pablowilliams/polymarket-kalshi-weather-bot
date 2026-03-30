@@ -1,5 +1,5 @@
 import { ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react'
-import { useState, useMemo } from 'react'
+import { Fragment, useState, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import type { Signal, WeatherSignal } from '../types'
 import { platformStyles } from '../utils'
@@ -183,8 +183,8 @@ export function SignalsTable({ signals, weatherSignals, onSimulateTrade, isSimul
             const isUp = sig.direction === 'up' || sig.direction === 'above'
 
             return (
+              <Fragment key={sig.key}>
               <motion.tr
-                key={sig.key}
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: i * 0.02 }}
@@ -237,6 +237,21 @@ export function SignalsTable({ signals, weatherSignals, onSimulateTrade, isSimul
                   )}
                 </td>
               </motion.tr>
+              {isExpanded && (
+                <tr className="bg-neutral-900/50">
+                  <td colSpan={9} className="px-3 py-2">
+                    <div className="text-[10px] text-neutral-400 space-y-1">
+                      <div className="flex gap-4">
+                        <span>Model: <span className="text-neutral-200">{(sig.modelProb * 100).toFixed(1)}%</span></span>
+                        <span>Market: <span className="text-neutral-200">{(sig.marketProb * 100).toFixed(1)}%</span></span>
+                        <span>Confidence: <span className="text-neutral-200">{(sig.confidence * 100).toFixed(0)}%</span></span>
+                      </div>
+                      <div className="text-neutral-500 leading-relaxed break-all">{sig.reasoning}</div>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             )
           })}
         </AnimatePresence>

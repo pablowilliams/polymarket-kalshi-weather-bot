@@ -2,10 +2,11 @@
 import httpx
 import json
 import logging
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from typing import Optional, List, Tuple
 from sqlalchemy.orm import Session
 
+from backend.config import settings
 from backend.models.database import Trade, BotState, Signal
 
 logger = logging.getLogger("trading_bot")
@@ -104,11 +105,11 @@ def _parse_market_resolution(market: dict) -> Tuple[bool, Optional[float]]:
 
         first_price = float(outcome_prices[0]) if outcome_prices else 0.5
 
-        if first_price > 0.99:
+        if first_price > settings.RESOLUTION_UPPER:
             # First outcome won (Up or Yes)
             logger.info(f"Market {market.get('id')} resolved: UP/YES won")
             return True, 1.0
-        elif first_price < 0.01:
+        elif first_price < settings.RESOLUTION_LOWER:
             # Second outcome won (Down or No)
             logger.info(f"Market {market.get('id')} resolved: DOWN/NO won")
             return True, 0.0
@@ -245,7 +246,20 @@ async def settle_pending_trades(db: Session) -> List[Trade]:
     logger.info(f"Checking {len(pending)} pending trades for settlement...")
     settled_trades = []
 
+    # Force-expire stale trades
+    timeout_cutoff = datetime.utcnow() - timedelta(hours=settings.SETTLEMENT_TIMEOUT_HOURS)
     for trade in pending:
+        if trade.timestamp < timeout_cutoff and not trade.settled:
+            trade.settled = True
+            trade.result = "expired"
+            trade.pnl = -trade.size * trade.entry_price  # Assume loss
+            trade.settlement_time = datetime.utcnow()
+            settled_trades.append(trade)
+            logger.warning(f"Trade {trade.id} expired after {settings.SETTLEMENT_TIMEOUT_HOURS}h: assumed loss ${trade.pnl:.2f}")
+
+    for trade in pending:
+        if trade.settled:
+            continue  # Already handled by timeout expiry above
         try:
             # Route settlement by market type
             market_type = getattr(trade, 'market_type', 'btc') or 'btc'

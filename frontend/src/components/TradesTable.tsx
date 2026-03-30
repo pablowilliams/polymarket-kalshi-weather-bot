@@ -4,6 +4,7 @@ import { useState, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import type { Trade } from '../types'
 import { platformStyles } from '../utils'
+import { FilterBar, type FilterState } from './FilterBar'
 
 interface Props {
   trades: Trade[]
@@ -15,6 +16,20 @@ type SortDir = 'asc' | 'desc'
 export function TradesTable({ trades }: Props) {
   const [sortKey, setSortKey] = useState<SortKey>('timestamp')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
+  const [filters, setFilters] = useState<FilterState>({ search: '', status: 'all' })
+
+  const filteredTrades = useMemo(() => {
+    return trades.filter(t => {
+      if (filters.search) {
+        const search = filters.search.toLowerCase()
+        const matchesSlug = (t.event_slug || '').toLowerCase().includes(search)
+        const matchesTicker = t.market_ticker.toLowerCase().includes(search)
+        if (!matchesSlug && !matchesTicker) return false
+      }
+      if (filters.status !== 'all' && t.result !== filters.status) return false
+      return true
+    })
+  }, [trades, filters])
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -26,7 +41,7 @@ export function TradesTable({ trades }: Props) {
   }
 
   const sortedTrades = useMemo(() => {
-    return [...trades].sort((a, b) => {
+    return [...filteredTrades].sort((a, b) => {
       let aVal: number | string, bVal: number | string
       switch (sortKey) {
         case 'timestamp':
@@ -48,7 +63,7 @@ export function TradesTable({ trades }: Props) {
       }
       return sortDir === 'asc' ? aVal - (bVal as number) : (bVal as number) - aVal
     })
-  }, [trades, sortKey, sortDir])
+  }, [filteredTrades, sortKey, sortDir])
 
   const SortIcon = ({ column }: { column: SortKey }) => {
     if (sortKey !== column) return <ArrowUpDown className="w-2.5 h-2.5 text-neutral-600" />
@@ -57,7 +72,7 @@ export function TradesTable({ trades }: Props) {
       : <ArrowDown className="w-2.5 h-2.5 text-amber-500" />
   }
 
-  if (trades.length === 0) {
+  if (filteredTrades.length === 0 && trades.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-8 text-neutral-600">
         <p className="text-xs">No trades yet</p>
@@ -67,7 +82,15 @@ export function TradesTable({ trades }: Props) {
   }
 
   return (
-    <table className="w-full">
+    <div>
+      <FilterBar filters={filters} onFilterChange={setFilters} showStatus />
+      {filteredTrades.length === 0 ? (
+        <div className="flex flex-col items-center justify-center py-8 text-neutral-600">
+          <p className="text-xs">No trades match filters</p>
+          <p className="text-[10px] mt-0.5">Try adjusting your search or status filter</p>
+        </div>
+      ) : (
+      <table className="w-full">
       <thead className="sticky top-0 bg-[#0a0a0a] z-10">
         <tr className="text-neutral-600 text-left text-[10px] border-b border-neutral-800">
           <th className="py-1.5 px-1.5 font-medium w-5"></th>
@@ -170,5 +193,7 @@ export function TradesTable({ trades }: Props) {
         </AnimatePresence>
       </tbody>
     </table>
+      )}
+    </div>
   )
 }

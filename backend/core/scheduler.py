@@ -1,5 +1,6 @@
 """Background scheduler for BTC 5-min autonomous trading."""
 import asyncio
+import collections
 from datetime import datetime, timedelta
 from typing import List, Optional
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -18,8 +19,7 @@ logger = logging.getLogger("trading_bot")
 scheduler: Optional[AsyncIOScheduler] = None
 
 # Event log for terminal display (in-memory, last 200 events)
-event_log: List[dict] = []
-MAX_LOG_SIZE = 200
+event_log: collections.deque = collections.deque(maxlen=200)
 
 
 def log_event(event_type: str, message: str, data: dict = None):
@@ -31,9 +31,6 @@ def log_event(event_type: str, message: str, data: dict = None):
         "data": data or {}
     }
     event_log.append(event)
-
-    while len(event_log) > MAX_LOG_SIZE:
-        event_log.pop(0)
 
     log_func = {
         "error": logger.error,
@@ -49,7 +46,8 @@ def log_event(event_type: str, message: str, data: dict = None):
 
 def get_recent_events(limit: int = 50) -> List[dict]:
     """Get recent events for terminal display."""
-    return event_log[-limit:]
+    events = list(event_log)
+    return events[-limit:]
 
 
 async def scan_and_trade_job():
@@ -83,9 +81,6 @@ async def scan_and_trade_job():
                 log_event("info", "Bot is paused, skipping trades")
                 return
 
-            MAX_TRADES_PER_SCAN = 2
-            MIN_TRADE_SIZE = 10
-            MAX_TRADE_FRACTION = 0.03  # 3% max per trade
             MAX_TOTAL_PENDING = settings.MAX_TOTAL_PENDING_TRADES
 
             # --- Daily loss circuit breaker ---
@@ -99,13 +94,22 @@ async def scan_and_trade_job():
                 log_event("warning", f"Daily loss limit hit: ${daily_pnl:.2f} (limit: -${settings.DAILY_LOSS_LIMIT:.0f}). Stopping trades.")
                 return
 
+            # Rolling win-rate auto-pause
+            recent_trades = db.query(Trade).filter(Trade.settled == True).order_by(Trade.timestamp.desc()).limit(settings.AUTOPAUSE_LOOKBACK_TRADES).all()
+            if len(recent_trades) >= settings.AUTOPAUSE_LOOKBACK_TRADES:
+                wins = sum(1 for t in recent_trades if t.result == "win")
+                win_rate = wins / len(recent_trades)
+                if win_rate < settings.AUTOPAUSE_MIN_WINRATE:
+                    log_event("warning", f"Rolling win rate {win_rate:.0%} below {settings.AUTOPAUSE_MIN_WINRATE:.0%} — auto-pausing trades")
+                    return
+
             total_pending = db.query(Trade).filter(Trade.settled == False).count()
             if total_pending >= MAX_TOTAL_PENDING:
                 log_event("info", f"Max pending trades reached ({total_pending}/{MAX_TOTAL_PENDING})")
                 return
 
             trades_executed = 0
-            for signal in actionable[:MAX_TRADES_PER_SCAN]:
+            for signal in actionable[:settings.MAX_TRADES_PER_SCAN]:
                 # Check if we already have a trade for this market window
                 existing = db.query(Trade).filter(
                     Trade.event_slug == signal.market.slug,
@@ -115,14 +119,14 @@ async def scan_and_trade_job():
                 if existing:
                     continue
 
-                trade_size = min(signal.suggested_size, state.bankroll * MAX_TRADE_FRACTION)
-                trade_size = max(trade_size, MIN_TRADE_SIZE)
+                trade_size = min(signal.suggested_size, state.bankroll * settings.MAX_TRADE_FRACTION)
+                trade_size = max(trade_size, settings.MIN_TRADE_SIZE)
 
-                if state.bankroll < MIN_TRADE_SIZE:
+                if state.bankroll < settings.MIN_TRADE_SIZE:
                     log_event("warning", f"Bankroll too low: ${state.bankroll:.2f}")
                     break
 
-                if trades_executed >= MAX_TRADES_PER_SCAN:
+                if trades_executed >= settings.MAX_TRADES_PER_SCAN:
                     break
 
                 # Map up/down to yes/no for storage
@@ -216,22 +220,18 @@ async def weather_scan_and_trade_job():
                 log_event("info", "Bot is paused, skipping weather trades")
                 return
 
-            MAX_TRADES_PER_SCAN = 3
-            MIN_TRADE_SIZE = 10
-            MAX_WEATHER_ALLOCATION = 500.0  # Max total exposure to weather markets
-
             # Check weather allocation limit
             weather_pending = db.query(func.coalesce(func.sum(Trade.size), 0.0)).filter(
                 Trade.settled == False,
                 Trade.market_type == "weather",
             ).scalar()
 
-            if weather_pending >= MAX_WEATHER_ALLOCATION:
-                log_event("info", f"Weather allocation limit reached: ${weather_pending:.0f}/${MAX_WEATHER_ALLOCATION:.0f}")
+            if weather_pending >= settings.WEATHER_MAX_ALLOCATION:
+                log_event("info", f"Weather allocation limit reached: ${weather_pending:.0f}/${settings.WEATHER_MAX_ALLOCATION:.0f}")
                 return
 
             trades_executed = 0
-            for signal in actionable[:MAX_TRADES_PER_SCAN]:
+            for signal in actionable[:settings.WEATHER_MAX_TRADES_PER_SCAN]:
                 # Check if we already have a trade for this market
                 existing = db.query(Trade).filter(
                     Trade.market_ticker == signal.market.market_id,
@@ -242,20 +242,20 @@ async def weather_scan_and_trade_job():
                     continue
 
                 trade_size = min(signal.suggested_size, settings.WEATHER_MAX_TRADE_SIZE)
-                trade_size = max(trade_size, MIN_TRADE_SIZE)
+                trade_size = max(trade_size, settings.MIN_TRADE_SIZE)
 
-                if state.bankroll < MIN_TRADE_SIZE:
+                if state.bankroll < settings.MIN_TRADE_SIZE:
                     log_event("warning", f"Bankroll too low: ${state.bankroll:.2f}")
                     break
 
-                if trades_executed >= MAX_TRADES_PER_SCAN:
+                if trades_executed >= settings.WEATHER_MAX_TRADES_PER_SCAN:
                     break
 
                 entry_price = signal.market.yes_price if signal.direction == "yes" else signal.market.no_price
 
                 trade = Trade(
                     market_ticker=signal.market.market_id,
-                    platform="polymarket",
+                    platform=getattr(signal.market, 'platform', 'polymarket'),
                     event_slug=signal.market.slug,
                     market_type="weather",
                     direction=signal.direction,

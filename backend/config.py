@@ -67,6 +67,30 @@ class Settings(BaseSettings):
     WEATHER_MAX_TRADE_SIZE: float = 100.0
     WEATHER_CITIES: str = "nyc,chicago,miami,los_angeles,denver"
 
+    # Trade execution limits
+    MAX_TRADES_PER_SCAN: int = 2
+    MIN_TRADE_SIZE: float = 10.0
+    MAX_TRADE_FRACTION: float = 0.03
+    WEATHER_MAX_TRADES_PER_SCAN: int = 3
+    WEATHER_MAX_ALLOCATION: float = 500.0
+
+    # Resolution thresholds
+    RESOLUTION_UPPER: float = 0.99
+    RESOLUTION_LOWER: float = 0.01
+
+    # Probability mapping scalar
+    COMPOSITE_TO_PROB_SCALAR: float = 0.15
+
+    # Slippage factor (applied to edge calculation)
+    SLIPPAGE_FACTOR: float = 0.01
+
+    # Auto-pause: if rolling win rate drops below this over last N trades, pause
+    AUTOPAUSE_MIN_WINRATE: float = 0.35
+    AUTOPAUSE_LOOKBACK_TRADES: int = 20
+
+    # Settlement timeout: force-expire trades older than this (hours)
+    SETTLEMENT_TIMEOUT_HOURS: int = 6
+
     class Config:
         env_file = ".env"
 

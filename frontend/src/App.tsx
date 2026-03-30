@@ -1,7 +1,7 @@
 import { useState, useEffect, Suspense, lazy } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { fetchDashboard, runScan, simulateTrade, startBot, stopBot } from './api'
+import { fetchDashboard, runScan, simulateTrade, startBot, stopBot, resetBot } from './api'
 import { StatsCards } from './components/StatsCards'
 import { SignalsTable } from './components/SignalsTable'
 import { TradesTable } from './components/TradesTable'
@@ -82,21 +82,31 @@ function App() {
   const scanMutation = useMutation({
     mutationFn: runScan,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+    onError: (err: Error) => alert(`Scan failed: ${err.message}`),
   })
 
   const tradeMutation = useMutation({
     mutationFn: simulateTrade,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+    onError: (err: Error) => alert(`Trade failed: ${err.message}`),
   })
 
   const startMutation = useMutation({
     mutationFn: startBot,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+    onError: (err: Error) => alert(`Start failed: ${err.message}`),
   })
 
   const stopMutation = useMutation({
     mutationFn: stopBot,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+    onError: (err: Error) => alert(`Stop failed: ${err.message}`),
+  })
+
+  const resetMutation = useMutation({
+    mutationFn: resetBot,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+    onError: (err: Error) => alert(`Reset failed: ${err.message}`),
   })
 
   const activeSignals = data?.active_signals ?? []
@@ -200,6 +210,17 @@ function App() {
           >
             {scanMutation.isPending ? 'Scanning...' : 'Scan'}
           </button>
+          <button
+            onClick={() => {
+              if (window.confirm('Reset the bot? This will DELETE all trades and reset bankroll to initial value. This cannot be undone.')) {
+                resetMutation.mutate()
+              }
+            }}
+            disabled={resetMutation.isPending}
+            className="px-2.5 py-1 bg-red-900/30 border border-red-700/50 hover:border-red-600 text-red-400 text-[10px] uppercase tracking-wider transition-colors disabled:opacity-50 whitespace-nowrap"
+          >
+            {resetMutation.isPending ? 'Resetting...' : 'Reset'}
+          </button>
           <LiveClock />
         </div>
       </motion.header>
@@ -258,8 +279,16 @@ function App() {
               isRunning={stats.is_running}
               lastRun={stats.last_run}
               stats={{ total_trades: stats.total_trades, total_pnl: stats.total_pnl }}
-              onStart={() => startMutation.mutate()}
-              onStop={() => stopMutation.mutate()}
+              onStart={() => {
+                if (window.confirm('Start the trading bot? It will begin scanning and executing trades.')) {
+                  startMutation.mutate()
+                }
+              }}
+              onStop={() => {
+                if (window.confirm('Pause the trading bot? No new trades will be executed.')) {
+                  stopMutation.mutate()
+                }
+              }}
               onScan={() => scanMutation.mutate()}
             />
           </div>

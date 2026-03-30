@@ -7,6 +7,7 @@ from typing import List, Optional
 import asyncio
 import json
 import os
+import time as _time
 
 from backend.config import settings
 from backend.models.database import (
@@ -18,6 +19,9 @@ from backend.data.btc_markets import fetch_active_btc_markets, BtcMarket
 from backend.data.crypto import fetch_crypto_price, compute_btc_microstructure
 
 from pydantic import BaseModel
+
+_signal_cache = {"signals": [], "weather_signals": [], "ts": 0.0}
+_SIGNAL_CACHE_TTL = 30.0  # 30 seconds
 
 app = FastAPI(
     title="BTC 5-Min Trading Bot",
@@ -917,10 +921,16 @@ async def get_dashboard(db: Session = Depends(get_db)):
     except Exception:
         pass
 
-    # Signals — return ALL signals, mark which are actionable
+    # Signals — return ALL signals, mark which are actionable (cached)
     signals = []
     try:
-        raw_signals = await scan_for_signals()
+        now_ts = _time.time()
+        if now_ts - _signal_cache["ts"] < _SIGNAL_CACHE_TTL and _signal_cache["signals"]:
+            raw_signals = _signal_cache["signals"]
+        else:
+            raw_signals = await scan_for_signals()
+            _signal_cache["signals"] = raw_signals
+            _signal_cache["ts"] = now_ts
         signals = [_signal_to_response(s, actionable=s.passes_threshold) for s in raw_signals]
     except Exception:
         pass
@@ -960,7 +970,7 @@ async def get_dashboard(db: Session = Depends(get_db)):
     # Calibration summary
     calibration = _compute_calibration_summary(db)
 
-    # Weather data (if enabled)
+    # Weather data (if enabled, cached)
     weather_signals_data = []
     weather_forecasts_data = []
     if settings.WEATHER_ENABLED:
@@ -968,7 +978,13 @@ async def get_dashboard(db: Session = Depends(get_db)):
             from backend.core.weather_signals import scan_for_weather_signals
             from backend.data.weather import fetch_ensemble_forecast, CITY_CONFIG
 
-            wx_signals = await scan_for_weather_signals()
+            now_ts_wx = _time.time()
+            if now_ts_wx - _signal_cache["ts"] < _SIGNAL_CACHE_TTL and _signal_cache["weather_signals"]:
+                wx_signals = _signal_cache["weather_signals"]
+            else:
+                wx_signals = await scan_for_weather_signals()
+                _signal_cache["weather_signals"] = wx_signals
+                _signal_cache["ts"] = now_ts_wx
             weather_signals_data = [_weather_signal_to_response(s) for s in wx_signals]
 
             city_keys = [c.strip() for c in settings.WEATHER_CITIES.split(",") if c.strip()]

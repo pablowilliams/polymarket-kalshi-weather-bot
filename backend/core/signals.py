@@ -1,6 +1,6 @@
 """Signal generator for BTC 5-minute Up/Down markets."""
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, List
 from dataclasses import dataclass, field
 import asyncio
@@ -32,7 +32,7 @@ class TradingSignal:
     # Metadata
     sources: List[str] = field(default_factory=list)
     reasoning: str = ""
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     # BTC price context
     btc_price: float = 0.0
@@ -205,11 +205,13 @@ async def generate_btc_signal(market: BtcMarket) -> Optional[TradingSignal]:
 
     # Convert composite (-1..+1) to probability (0.35..0.65)
     # Wider range lets us express real edge when indicators converge
-    model_up_prob = 0.50 + composite * 0.15
+    model_up_prob = 0.50 + composite * settings.COMPOSITE_TO_PROB_SCALAR
     model_up_prob = max(0.35, min(0.65, model_up_prob))
 
     # Calculate edge and direction
     edge, direction = calculate_edge(model_up_prob, market_up_prob)
+    # Apply slippage penalty
+    edge = edge - settings.SLIPPAGE_FACTOR if edge > 0 else edge + settings.SLIPPAGE_FACTOR
 
     # --- Entry price filter: only buy the cheap side (≤ MAX_ENTRY_PRICE) ---
     if direction == "up":
@@ -218,11 +220,11 @@ async def generate_btc_signal(market: BtcMarket) -> Optional[TradingSignal]:
         entry_price = market.down_price
 
     # Time-remaining filter: only trade windows in the sweet spot
-    now = datetime.utcnow()
-    # Handle timezone-aware window_end
+    now = datetime.now(timezone.utc)
+    # Handle timezone-naive window_end
     window_end = market.window_end
-    if window_end.tzinfo is not None:
-        window_end = window_end.replace(tzinfo=None)
+    if window_end.tzinfo is None:
+        window_end = window_end.replace(tzinfo=timezone.utc)
     time_remaining = (window_end - now).total_seconds()
     time_ok = settings.MIN_TIME_REMAINING <= time_remaining <= settings.MAX_TIME_REMAINING
 
@@ -310,7 +312,7 @@ async def scan_for_signals() -> List[TradingSignal]:
             if signal:
                 signals.append(signal)
         except Exception as e:
-            logger.debug(f"Signal generation failed for {market.slug}: {e}")
+            logger.warning(f"Signal generation failed for {market.slug}: {e}")
 
         # Small delay to avoid CoinGecko rate limits
         # (only needed if we're making multiple calls - reuse first result)
